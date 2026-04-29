@@ -1,8 +1,8 @@
 {
   "interval_minutes": 1,
   "reminder_message": "该喝水了！保持健康，记得补充水分 💧",
-  "cup_capacity_ml": 500,
-  "default_drink_amount_ml": 50,
+  "cup_capacity_ml": 300,
+  "default_drink_amount_ml": 100,
   "daily_goal_ml": 2000,
   "stats_display_hours": 24
 }
