@@ -4,7 +4,7 @@ import time
 import threading
 from datetime import datetime
 
-from rich.console import Console
+from rich.console import Console, Group
 from rich.layout import Layout
 from rich.live import Live
 from rich.panel import Panel
@@ -93,14 +93,14 @@ def create_water_cup_visual(fill_percentage: float, capacity_ml: int) -> Text:
     # 杯身（从下往上填充）
     for i in range(cup_height - 1, -1, -1):
         if i < filled_lines:
-            # 有水的部分
+            # 有水的部分 - 内部14个字符（与边界宽度匹配）
             cup.append("  │", style="bold white")
             cup.append("██", style="bold blue")
-            cup.append("████████████", style="blue")
+            cup.append("██████████", style="blue")
             cup.append("██", style="bold blue")
             cup.append("│\n", style="bold white")
         else:
-            # 空的部分
+            # 空的部分 - 内部14个空格
             cup.append("  │", style="bold white")
             cup.append("              ", style="dim")
             cup.append("│\n", style="bold white")
@@ -128,7 +128,7 @@ def create_frequency_stats_table(stats: dict, daily_stats: dict, daily_goal_ml: 
     Returns:
         统计表格
     """
-    table = Table(title=f"📊 喝水统计 (过去 {stats['hours']} 小时)", show_header=True, header_style="bold magenta")
+    table = Table(show_header=True, header_style="bold magenta")
     
     table.add_column("统计项", style="dim", width=20)
     table.add_column("数值", style="cyan", width=20)
@@ -270,8 +270,18 @@ def build_layout(reminder: WaterReminder) -> Panel:
     content.append(f"默认喝水量：{reminder.default_drink_amount_ml}ml\n", style="dim")
     content.append("[d] 记录喝水  [s] 设置间隔  [c] 设置水杯容量  [a] 设置默认喝水量  [q] 退出", style="dim")
     content.append("\n\n")
+    
+    # 添加统计标题
+    stats_title = Text(f"📊 喝水统计 (过去 {stats_hours} 小时)\n", style="bold magenta")
+    
+    # 使用 Group 组合内容和表格
+    layout_group = Group(
+        content,
+        stats_title,
+        stats_table
+    )
 
-    return Panel(content, title="🕐 时钟 & 喝水提醒", border_style="cyan", padding=(1, 4))
+    return Panel(layout_group, title="🕐 时钟 & 喝水提醒", border_style="cyan", padding=(1, 4))
 
 
 def set_interval(reminder: WaterReminder):
