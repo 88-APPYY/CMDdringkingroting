@@ -130,8 +130,8 @@ def create_frequency_stats_table(stats: dict, daily_stats: dict, daily_goal_ml: 
     """
     table = Table(show_header=True, header_style="bold magenta")
     
-    table.add_column("统计项", style="dim", width=20)
-    table.add_column("数值", style="cyan", width=20)
+    table.add_column("统计项", style="dim", width=22)
+    table.add_column("数值", style="cyan", width=18)
     
     # 添加每日统计
     table.add_row(
@@ -153,13 +153,13 @@ def create_frequency_stats_table(stats: dict, daily_stats: dict, daily_goal_ml: 
         f"{goal_percentage:.1f}%"
     )
     
-    # 添加间隔统计
+    # 添加间隔统计（合并时间范围到统计项名称中）
     table.add_row(
-        f"过去 {stats['hours']} 小时喝水次数",
+        f"过去{stats['hours']}小时喝水次数",
         f"{stats['count']} 次"
     )
     table.add_row(
-        f"过去 {stats['hours']} 小时喝水总量",
+        f"过去{stats['hours']}小时喝水总量",
         f"{stats['total_ml']} ml"
     )
     
@@ -240,48 +240,44 @@ def build_layout(reminder: WaterReminder) -> Panel:
     # 构建内容
     content = Text()
     content.append_text(date_text)
-    content.append("\n")
+    content.append("  ")
     content.append_text(time_text)
     content.append("\n\n")
     content.append_text(countdown)
-    content.append("\n")
+    content.append("  ")
     content.append_text(last_text)
     content.append("\n\n")
     
-    # 添加水杯可视化
-    content.append("💧 水杯状态：\n", style="bold cyan")
+    # 添加水杯可视化（简化标题）
+    content.append("💧 水杯：\n", style="bold cyan")
     content.append_text(cup_visual)
-    content.append("\n\n")
+    content.append("\n")
     
     # 显示提醒消息
     if show_remind:
         content.append(f"  ⚠️ {config['reminder_message']}  \n", style="bold white on blue")
-        content.append("  按 [d] 键记录喝水，或等待下次提醒\n", style="dim")
+        content.append("  按 [d] 记录喝水\n", style="dim")
         content.append("\n")
     
     # 显示喝水记录消息
     if show_drink:
-        content.append(f"  ✅ 已记录喝水：{drink_amount}ml\n", style="bold green")
+        content.append(f"  ✅ 已记录：{drink_amount}ml\n", style="bold green")
         content.append("\n")
     
     # 添加操作提示
-    content.append(f"间隔：{reminder.interval_minutes} 分钟  ", style="dim")
-    content.append(f"水杯容量：{reminder.cup_capacity_ml}ml  ", style="dim")
-    content.append(f"默认喝水量：{reminder.default_drink_amount_ml}ml\n", style="dim")
-    content.append("[d] 记录喝水  [s] 设置间隔  [c] 设置水杯容量  [a] 设置默认喝水量  [q] 退出", style="dim")
-    content.append("\n\n")
-    
-    # 添加统计标题
-    stats_title = Text(f"📊 喝水统计 (过去 {stats_hours} 小时)\n", style="bold magenta")
-    
-    # 使用 Group 组合内容和表格
+    content.append(f"间隔:{reminder.interval_minutes}分钟  ", style="dim")
+    content.append(f"容量:{reminder.cup_capacity_ml}ml  ", style="dim")
+    content.append(f"每次:{reminder.default_drink_amount_ml}ml  ", style="dim")
+    content.append("[d]记录 [s]间隔 [c]容量 [a]每次 [q]退出", style="dim")
+    content.append("\n")
+
+    # 使用 Group 组合内容和表格（不再需要单独的统计标题）
     layout_group = Group(
         content,
-        stats_title,
         stats_table
     )
 
-    return Panel(layout_group, title="🕐 时钟 & 喝水提醒", border_style="cyan", padding=(1, 4))
+    return Panel(layout_group, title="🕐 时钟 & 喝水提醒", border_style="cyan", padding=(1, 3))
 
 
 def set_interval(reminder: WaterReminder):
