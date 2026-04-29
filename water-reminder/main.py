@@ -11,6 +11,7 @@ from rich.panel import Panel
 from rich.text import Text
 from rich.prompt import Prompt
 from rich.table import Table
+from rich.progress import BarColumn, Progress, TextColumn
 
 from clock import get_time_display, get_date_display
 from reminder import WaterReminder
@@ -23,6 +24,11 @@ config = load_config()
 _remind_lock = threading.Lock()
 _remind_pending = False
 _remind_count = 0
+
+# 喝水记录消息队列（线程安全）
+_drink_lock = threading.Lock()
+_drink_pending = False
+_last_drink_amount = 0
 
 
 def on_remind():
@@ -40,6 +46,148 @@ def on_remind():
         )
     except Exception:
         pass
+
+
+def on_drink(amount_ml: int):
+    """喝水记录回调"""
+    global _drink_pending, _last_drink_amount
+    with _drink_lock:
+        _drink_pending = True
+        _last_drink_amount = amount_ml
+    # 尝试系统通知（可选依赖）
+    try:
+        from plyer import notification
+        notification.notify(
+            title="💧 已记录喝水",
+            message=f"已记录 {amount_ml}ml 喝水量",
+            timeout=3,
+        )
+    except Exception:
+        pass
+
+
+def create_water_cup_visual(fill_percentage: float, capacity_ml: int) -> Text:
+    """
+    创建水杯可视化
+    
+    Args:
+        fill_percentage: 填充百分比 (0-100)
+        capacity_ml: 水杯容量（毫升）
+    
+    Returns:
+        水杯可视化的 Text 对象
+    """
+    cup = Text()
+    
+    # 水杯高度（行数）
+    cup_height = 10
+    # 水杯宽度
+    cup_width = 16
+    
+    # 计算需要填充的行数
+    filled_lines = int((fill_percentage / 100) * cup_height)
+    
+    # 杯口
+    cup.append("  ┌──────────────┐\n", style="bold white")
+    
+    # 杯身（从下往上填充）
+    for i in range(cup_height - 1, -1, -1):
+        if i < filled_lines:
+            # 有水的部分
+            cup.append("  │", style="bold white")
+            cup.append("██", style="bold blue")
+            cup.append("████████████", style="blue")
+            cup.append("██", style="bold blue")
+            cup.append("│\n", style="bold white")
+        else:
+            # 空的部分
+            cup.append("  │", style="bold white")
+            cup.append("              ", style="dim")
+            cup.append("│\n", style="bold white")
+    
+    # 杯底
+    cup.append("  └──────────────┘\n", style="bold white")
+    cup.append("  ╘══════════════╛\n", style="bold white")
+    
+    # 添加填充信息
+    fill_ml = int((fill_percentage / 100) * capacity_ml)
+    cup.append(f"\n  填充: {fill_ml}ml / {capacity_ml}ml ({fill_percentage:.1f}%)", style="cyan")
+    
+    return cup
+
+
+def create_frequency_stats_table(stats: dict, daily_stats: dict, daily_goal_ml: int) -> Table:
+    """
+    创建频率统计表格
+    
+    Args:
+        stats: 频率统计信息
+        daily_stats: 每日统计信息
+        daily_goal_ml: 每日目标喝水量
+    
+    Returns:
+        统计表格
+    """
+    table = Table(title=f"📊 喝水统计 (过去 {stats['hours']} 小时)", show_header=True, header_style="bold magenta")
+    
+    table.add_column("统计项", style="dim", width=20)
+    table.add_column("数值", style="cyan", width=20)
+    
+    # 添加每日统计
+    table.add_row(
+        "今日喝水次数",
+        f"{daily_stats['count']} 次"
+    )
+    table.add_row(
+        "今日喝水总量",
+        f"{daily_stats['total_ml']} ml"
+    )
+    
+    # 计算目标完成百分比
+    goal_percentage = 0
+    if daily_goal_ml > 0:
+        goal_percentage = (daily_stats['total_ml'] / daily_goal_ml) * 100
+    
+    table.add_row(
+        "今日目标完成",
+        f"{goal_percentage:.1f}%"
+    )
+    
+    # 添加间隔统计
+    table.add_row(
+        f"过去 {stats['hours']} 小时喝水次数",
+        f"{stats['count']} 次"
+    )
+    table.add_row(
+        f"过去 {stats['hours']} 小时喝水总量",
+        f"{stats['total_ml']} ml"
+    )
+    
+    if stats['count'] > 0:
+        table.add_row(
+            "平均喝水间隔",
+            f"{stats['average_hours_between']} 小时"
+        )
+    
+    table.add_row(
+        "每小时平均喝水次数",
+        f"{stats['frequency_per_hour']} 次"
+    )
+    
+    # 添加最后喝水时间
+    last_drink_time = stats.get('last_drink_time') or daily_stats.get('last_drink_time')
+    if last_drink_time:
+        table.add_row(
+            "最后一次喝水时间",
+            last_drink_time.strftime("%H:%M:%S")
+        )
+    else:
+        table.add_row(
+            "最后一次喝水时间",
+            "尚未记录"
+        )
+    
+    return table
 
 
 def build_layout(reminder: WaterReminder) -> Panel:
@@ -68,7 +216,28 @@ def build_layout(reminder: WaterReminder) -> Panel:
     with _remind_lock:
         show_remind = _remind_pending
         _remind_pending = False
+    
+    # 喝水记录消息
+    global _drink_pending, _last_drink_amount
+    with _drink_lock:
+        show_drink = _drink_pending
+        drink_amount = _last_drink_amount
+        _drink_pending = False
 
+    # 水杯可视化
+    fill_percentage = reminder.get_cup_fill_percentage()
+    cup_visual = create_water_cup_visual(fill_percentage, reminder.cup_capacity_ml)
+    
+    # 获取统计信息
+    stats_hours = config.get("stats_display_hours", 24)
+    daily_stats = reminder.get_daily_stats()
+    frequency_stats = reminder.get_drinking_frequency(stats_hours)
+    daily_goal_ml = config.get("daily_goal_ml", 2000)
+    
+    # 创建统计表格
+    stats_table = create_frequency_stats_table(frequency_stats, daily_stats, daily_goal_ml)
+
+    # 构建内容
     content = Text()
     content.append_text(date_text)
     content.append("\n")
@@ -77,14 +246,30 @@ def build_layout(reminder: WaterReminder) -> Panel:
     content.append_text(countdown)
     content.append("\n")
     content.append_text(last_text)
-
-    if show_remind:
-        content.append("\n\n")
-        content.append(f"  💧 {config['reminder_message']}  ", style="bold white on blue")
-
     content.append("\n\n")
+    
+    # 添加水杯可视化
+    content.append("💧 水杯状态：\n", style="bold cyan")
+    content.append_text(cup_visual)
+    content.append("\n\n")
+    
+    # 显示提醒消息
+    if show_remind:
+        content.append(f"  ⚠️ {config['reminder_message']}  \n", style="bold white on blue")
+        content.append("  按 [d] 键记录喝水，或等待下次提醒\n", style="dim")
+        content.append("\n")
+    
+    # 显示喝水记录消息
+    if show_drink:
+        content.append(f"  ✅ 已记录喝水：{drink_amount}ml\n", style="bold green")
+        content.append("\n")
+    
+    # 添加操作提示
     content.append(f"间隔：{reminder.interval_minutes} 分钟  ", style="dim")
-    content.append("[s] 设置间隔  [q] 退出", style="dim")
+    content.append(f"水杯容量：{reminder.cup_capacity_ml}ml  ", style="dim")
+    content.append(f"默认喝水量：{reminder.default_drink_amount_ml}ml\n", style="dim")
+    content.append("[d] 记录喝水  [s] 设置间隔  [c] 设置水杯容量  [a] 设置默认喝水量  [q] 退出", style="dim")
+    content.append("\n\n")
 
     return Panel(content, title="🕐 时钟 & 喝水提醒", border_style="cyan", padding=(1, 4))
 
@@ -106,14 +291,53 @@ def set_interval(reminder: WaterReminder):
         console.print("[red]请输入有效数字[/red]")
 
 
+def set_cup_capacity(reminder: WaterReminder):
+    """设置水杯容量"""
+    console.print("\n当前水杯容量：[yellow]{}[/yellow] ml".format(reminder.cup_capacity_ml))
+    val = Prompt.ask("请输入新的水杯容量（毫升）", default=str(reminder.cup_capacity_ml))
+    try:
+        capacity = int(val)
+        if capacity < 1:
+            console.print("[red]容量不能小于 1 毫升[/red]")
+            return
+        config["cup_capacity_ml"] = capacity
+        save_config(config)
+        reminder.set_cup_capacity(capacity)
+        console.print(f"[green]已设置水杯容量为 {capacity}ml[/green]")
+    except ValueError:
+        console.print("[red]请输入有效数字[/red]")
+
+
+def set_default_drink_amount(reminder: WaterReminder):
+    """设置默认喝水量"""
+    console.print("\n当前默认喝水量：[yellow]{}[/yellow] ml".format(reminder.default_drink_amount_ml))
+    val = Prompt.ask("请输入新的默认喝水量（毫升）", default=str(reminder.default_drink_amount_ml))
+    try:
+        amount = int(val)
+        if amount < 1:
+            console.print("[red]喝水量不能小于 1 毫升[/red]")
+            return
+        if amount > reminder.cup_capacity_ml:
+            console.print(f"[red]喝水量不能大于水杯容量 ({reminder.cup_capacity_ml}ml)[/red]")
+            return
+        config["default_drink_amount_ml"] = amount
+        save_config(config)
+        reminder.set_default_drink_amount(amount)
+        console.print(f"[green]已设置默认喝水量为 {amount}ml[/green]")
+    except ValueError:
+        console.print("[red]请输入有效数字[/red]")
+
+
 def main():
     reminder = WaterReminder(
         interval_minutes=config["interval_minutes"],
         on_remind=on_remind,
+        cup_capacity_ml=config["cup_capacity_ml"],
+        default_drink_amount_ml=config["default_drink_amount_ml"],
     )
     reminder.start()
 
-    console.print("[cyan]启动成功！按 [bold]s[/bold] 设置间隔，按 [bold]q[/bold] 退出[/cyan]\n")
+    console.print("[cyan]启动成功！按 [bold]d[/bold] 记录喝水，按 [bold]s[/bold] 设置间隔，按 [bold]q[/bold] 退出[/cyan]\n")
 
     try:
         with Live(build_layout(reminder), console=console, refresh_per_second=2) as live:
@@ -125,9 +349,21 @@ def main():
                 key = _read_key_nonblock()
                 if key == "q":
                     break
+                elif key == "d":
+                    # 记录喝水
+                    amount = reminder.drink_water()
+                    on_drink(amount)
                 elif key == "s":
                     live.stop()
                     set_interval(reminder)
+                    live.start()
+                elif key == "c":
+                    live.stop()
+                    set_cup_capacity(reminder)
+                    live.start()
+                elif key == "a":
+                    live.stop()
+                    set_default_drink_amount(reminder)
                     live.start()
     except KeyboardInterrupt:
         pass
